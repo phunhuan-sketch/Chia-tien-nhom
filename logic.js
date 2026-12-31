@@ -19,7 +19,7 @@
   /* Số dư = Đã trả − Phải chịu + Đã chuyển đi − Đã nhận về */
   function balances(trip) {
     const rows = trip.members.map((m) => ({
-      id: m.id, name: m.name, paid: 0, owed: 0, sent: 0, received: 0, balance: 0,
+      id: m.id, name: m.name, paid: 0, owed: 0, own: 0, sent: 0, received: 0, balance: 0,
     }));
     const byId = new Map(rows.map((r) => [r.id, r]));
     for (const e of trip.expenses) {
@@ -27,6 +27,8 @@
       const sharers = sharersOf(trip, e);
       const parts = splitEven(e.amount, sharers.length);
       sharers.forEach((m, i) => { byId.get(m.id).owed += parts[i]; });
+      // Tiền riêng: một người chịu trọn khoản do người khác trả hộ (đã nằm trong owed).
+      if (sharers.length === 1 && sharers[0].id !== e.payerId) byId.get(sharers[0].id).own += e.amount;
     }
     for (const p of trip.payments) {
       byId.get(p.from).sent += p.amount;
@@ -96,6 +98,47 @@
       ? 'Đã có người tên này. Hãy thêm họ hoặc biệt danh để phân biệt.' : '';
   }
 
+  /* ---------- Danh sách thành viên chung (data.members) ----------
+     Mỗi chuyến vẫn giữ bản sao { id, name } để đồng bộ và sao lưu độc lập.
+     Cùng một người có thể khác mã giữa các chuyến (dữ liệu cũ, máy khác tạo), nên tìm theo mã rồi theo tên. */
+
+  const findMember = (list, person) => list.find((x) => x.id === person.id)
+    || list.find((x) => nameKey(x.name) === nameKey(person.name));
+
+  /* Thêm những người chưa có vào danh sách, trả về chính danh sách đó. */
+  function addToRoster(roster, people) {
+    for (const p of people) if (!findMember(roster, p)) roster.push({ id: p.id, name: p.name });
+    return roster;
+  }
+
+  const missingMembers = (trip, roster) => roster.filter((p) => !findMember(trip.members, p));
+
+  /* Đưa người vào chuyến đi. Xếp theo mã giống sync.js để mọi máy chia phần lẻ như nhau. */
+  function joinMembers(trip, people) {
+    addToRoster(trip.members, people);
+    trip.members.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  }
+
+  function renameMemberError(data, person, name) {
+    const own = findMember(data.members, person);
+    const problem = memberNameError({ members: own ? data.members : [] }, name, own && own.id);
+    if (problem) return problem;
+    for (const t of data.trips) {
+      const member = findMember(t.members, person);
+      if (member && nameTaken(t.members, name, member.id)) return 'Chuyến ' + t.name + ' đã có người khác tên này.';
+    }
+    return '';
+  }
+
+  /* Đổi tên ở danh sách chung và trong mọi chuyến đi. */
+  function renameMember(data, person, name) {
+    const old = { id: person.id, name: person.name };
+    for (const list of [data.members, ...data.trips.map((t) => t.members)]) {
+      const member = findMember(list, old);
+      if (member) member.name = cleanName(name);
+    }
+  }
+
   function tripNameError(trips, name, exceptId) {
     if (!cleanName(name)) return 'Hãy nhập tên chuyến đi.';
     return nameTaken(trips, name, exceptId) ? 'Đã có chuyến đi tên này. Hãy đặt tên khác.' : '';
@@ -115,6 +158,24 @@
     return { data: { title, amount: amount.value, date: input.date, payerId: input.payerId, sharedBy } };
   }
 
+  /* Tiền riêng của từng người, do payerId trả hộ. Mỗi ô có số thành một khoản chi chỉ chia cho người đó,
+     nên tổng số dư vẫn bằng 0. Trả về { data: [khoản chi] } hoặc { field, id, error }. */
+  function checkExtras(trip, input) {
+    if (!trip.members.some((m) => m.id === input.payerId)) return { field: 'payer', error: 'Hãy chọn người trả hộ.' };
+    const data = [];
+    for (const m of trip.members) {
+      const text = input.amounts[m.id];
+      if (m.id === input.payerId || !text || !text.trim()) continue;
+      const result = checkExpense(trip, {
+        amount: text, title: cleanName(input.title) || 'Tiền riêng của ' + m.name,
+        date: input.date, payerId: input.payerId, sharedBy: [m.id],
+      });
+      if (result.error) return { field: result.field, id: m.id, error: m.name + ': ' + result.error };
+      data.push(result.data);
+    }
+    return data.length ? { data } : { field: 'amount', error: 'Hãy nhập tiền riêng cho ít nhất một người.' };
+  }
+
   function removeMemberError(trip, id) {
     const expenses = trip.expenses.filter((e) => e.payerId === id || e.sharedBy.includes(id)).length;
     const payments = trip.payments.filter((p) => p.from === id || p.to === id).length;
@@ -129,6 +190,8 @@
     const isText = (v) => typeof v === 'string' && v.trim() !== '';
     const isAmount = (v) => Number.isSafeInteger(v) && v > 0 && v <= MAX_AMOUNT;
     const isDate = (v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
+    const isCode = (v) => typeof v === 'string' && /^[A-Za-z0-9]{22}$/.test(v);
+    const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
     const unique = (list) => new Set(list).size === list.length;
 
     need(data && data.version === 1 && Array.isArray(data.trips), 'không phải file của ứng dụng này');
@@ -153,10 +216,29 @@
         return { id: p.id, from: p.from, to: p.to, amount: p.amount, date: p.date };
       });
       need(unique(expenses.map((e) => e.id)) && unique(payments.map((p) => p.id)), 'mã trùng trong ' + t.name);
-      return { id: t.id, name: t.name, members, expenses, payments };
+      const trip = { id: t.id, name: t.name, members, expenses, payments };
+      // Chuyến của nhóm: mã trên mạng và các thay đổi chưa gửi; pending là đang chờ đưa lên.
+      if (t.cloud) {
+        need(isCode(t.cloud.code) && isObject(t.cloud.outbox), 'thông tin đồng bộ của ' + t.name);
+        trip.cloud = { code: t.cloud.code, outbox: { ...t.cloud.outbox } };
+      } else if (isCode(t.pending)) trip.pending = t.pending;
+      return trip;
     });
     need(unique(trips.map((t) => t.id)), 'chuyến đi trùng');
-    return { version: 1, trips };
+    // Dữ liệu bản cũ chưa có danh sách chung: gom từ các chuyến đi.
+    let roster = trips.flatMap((t) => t.members);
+    if (data.members !== undefined) {
+      need(Array.isArray(data.members) && data.members.every((m) => m && isId(m.id) && isText(m.name)), 'danh sách thành viên chung');
+      roster = data.members;
+    }
+    const result = { version: 1, members: addToRoster([], roster), trips };
+    if (data.group) {
+      const g = data.group;
+      need(isCode(g.code) && isObject(g.outbox) && isObject(g.trips)
+        && Object.entries(g.trips).every(([code, t]) => isCode(code) && t && isId(t.id)), 'thông tin nhóm');
+      result.group = { code: g.code, trips: { ...g.trips }, outbox: { ...g.outbox } };
+    }
+    return result;
   }
 
   /* Tên trùng trong file sao lưu: trả về câu báo lỗi đầu tiên. */
@@ -171,7 +253,8 @@
   const Logic = {
     MAX_AMOUNT, splitEven, sharersOf, balances, sumRows, suggestTransfers, totalSpent,
     parseAmount, cleanName, memberNameError, tripNameError, checkExpense, removeMemberError,
-    importNamesError, validateData,
+    importNamesError, validateData, checkExtras,
+    addToRoster, missingMembers, joinMembers, renameMemberError, renameMember,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = Logic;
   else root.Logic = Logic;

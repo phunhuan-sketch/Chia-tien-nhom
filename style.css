@@ -63,7 +63,7 @@ small { display: block; color: var(--muted); font-size: .85rem; font-weight: 400
 
 .tabs { display: flex; margin-bottom: 1rem; }
 .tabs a {
-  flex: 1; display: grid; place-items: center; min-height: 46px; text-align: center;
+  flex: 1 1 auto; display: grid; place-items: center; min-height: 46px; text-align: center; white-space: nowrap;
   color: var(--muted); text-decoration: none; border-bottom: 2px solid var(--line);
 }
 .tabs a[aria-current] { color: var(--accent); border-color: var(--accent); font-weight: 650; }
@@ -133,6 +133,15 @@ select { -webkit-appearance: auto; appearance: auto; }
 .expense .amount { font-size: 1.6rem; font-weight: 700; font-variant-numeric: tabular-nums; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; }
 .two > div { min-width: 0; }
+.extras .list { margin-top: 1rem; }
+.extras .row label { margin: 0; }
+.extras .row .amount { width: 9.5rem; flex: none; text-align: right; font-variant-numeric: tabular-nums; }
+.extras .btn + .note { margin-top: .5rem; }
+.extras + .btn { margin-top: 1.75rem; }
+.account { text-align: center; margin-bottom: 1.5rem; }
+.account h2 { margin-top: 0; }
+.account img { display: block; width: min(100%, 332px); height: auto; margin: 0 auto 1rem; border-radius: 18px; border: 1px solid var(--line); }
+.account strong { font-size: 1.1rem; }
 fieldset { border: 0; padding: 0; margin-left: 0; margin-right: 0; min-width: 0; }
 .quick { display: flex; gap: .5rem; margin-bottom: .6rem; }
 .checks { background: var(--card); border: 1px solid var(--line); border-radius: 10px; margin-bottom: .6rem; }
