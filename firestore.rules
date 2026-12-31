@@ -1,0 +1,37 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Mỗi nhóm có mã bí mật 22 ký tự nằm trong link nhóm. Có mã thì xem và sửa được.
+    // Tài liệu nhóm giữ tên thành viên chung và mã các chuyến đi.
+    // Không ai liệt kê được danh sách nhóm hay chuyến đi, không ai xóa hẳn được tài liệu.
+    match /groups/{code} {
+      function validGroup() {
+        let d = request.resource.data;
+        return d.keys().hasOnly(['v', 'members', 'trips'])
+          && d.v == 1
+          && d.members is map && d.members.size() <= 500
+          && d.trips is map && d.trips.size() <= 1000;
+      }
+      allow get: if code.size() == 22;
+      allow create, update: if code.size() == 22 && validGroup();
+    }
+
+    // Mỗi chuyến đi cũng có mã bí mật 22 ký tự, chỉ nằm trong tài liệu nhóm.
+    match /trips/{code} {
+      function validTrip() {
+        let d = request.resource.data;
+        return d.keys().hasOnly(['v', 'id', 'name', 'members', 'expenses', 'payments'])
+          && d.v == 1
+          && d.id is string && d.id.size() <= 64
+          && d.name is string && d.name.size() > 0 && d.name.size() <= 60
+          && d.members is map && d.members.size() <= 200
+          && d.expenses is map && d.expenses.size() <= 3000
+          && d.payments is map && d.payments.size() <= 1000;
+      }
+      allow get: if code.size() == 22;
+      allow create: if code.size() == 22 && validTrip();
+      allow update: if code.size() == 22 && validTrip()
+        && request.resource.data.id == resource.data.id;
+    }
+  }
+}
